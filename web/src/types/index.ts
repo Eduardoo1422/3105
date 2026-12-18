@@ -60,6 +60,8 @@ export interface Feature {
   iconName: string;
   enabled: boolean;
   status?: string;
+  /** Safe-removal flag: non-null means the patch is archived (restorable). */
+  deletedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   category?: Category;

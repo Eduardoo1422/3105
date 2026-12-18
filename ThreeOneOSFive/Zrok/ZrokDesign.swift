@@ -13,6 +13,10 @@ enum ZrokTheme {
     static let green = Color(red: 0.20, green: 0.76, blue: 0.42)
     static let yellow = Color(red: 0.94, green: 0.83, blue: 0.33)
     static let red = Color(red: 0.90, green: 0.40, blue: 0.36)
+    /// Acento único do app (azul). Missão prioritária: substitui o laranja/vermelho
+    /// decorativo que dominava a tela de autenticação e as abas Zrok — o visual
+    /// gradiente laranja→vermelho foi removido; aqui fica a fonte central do acento.
+    static let accent = Color(hex: "#3b82f6")
     static let cornerRadius: CGFloat = 18
     static let cardCornerRadius: CGFloat = 20
     static let outerPadding: CGFloat = 20

@@ -4,10 +4,12 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appLanguage) private var language
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var featureManager: ZrokFeatureManager
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.english.rawValue
     @AppStorage(FeatureVisibility.cleanerStorageKey) private var cleanerEnabled = true
     @AppStorage(FeatureVisibility.developerModeStorageKey)
     private var developerModeEnabled = false
+    @State private var showLogoutConfirm = false
 
     var body: some View {
         NavigationStack {
@@ -102,6 +104,23 @@ struct SettingsView: View {
                     Text(language.text("settings.supported_versions_footer"))
                 }
 
+                // License management section
+                Section(
+                    header: Text(language.text("settings.license")),
+                    footer: Text(language.text("settings.logout_footer"))
+                ) {
+                    Button(role: .destructive) {
+                        showLogoutConfirm = true
+                    } label: {
+                        HStack {
+                            Image(systemName: "rectangle.portrait.and.arrow.right")
+                            Text(language.text("settings.logout"))
+                            Spacer()
+                        }
+                        .foregroundStyle(.red)
+                    }
+                }
+
                 Section(language.text("settings.social_media")) {
                     creditsRow(
                         name: "GitHub",
@@ -152,6 +171,18 @@ struct SettingsView: View {
                         .fontWeight(.semibold)
                 }
             }
+            .confirmationDialog(
+                language.text("settings.logout_confirm_title"),
+                isPresented: $showLogoutConfirm,
+                titleVisibility: .visible
+            ) {
+                Button(language.text("settings.logout_confirm"), role: .destructive) {
+                    performLogout()
+                }
+                Button(language.text("common.cancel"), role: .cancel) {}
+            } message: {
+                Text(language.text("settings.logout_confirm_message"))
+            }
         }
     }
 
@@ -177,6 +208,17 @@ struct SettingsView: View {
             Int64(version.beta),
             version.build
         )
+    }
+
+    private func performLogout() {
+        // Clear license key from Keychain
+        ZrokKeychainStore.deleteSecret()
+        // Clear username registration tokens (if any)
+        UserDefaults.standard.removeObject(forKey: "ZrokUsernameToken")
+        UserDefaults.standard.removeObject(forKey: "ZrokLicenseId")
+        // Preserve device identifier and other non-auth data
+        // Notify app to update authentication state
+        NotificationCenter.default.post(name: .zrokLicenseInvalidated, object: nil)
     }
 
     @ViewBuilder

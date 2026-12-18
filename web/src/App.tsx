@@ -5,6 +5,7 @@ import Header from './components/Header';
 import Toast from './components/Toast';
 import DashboardView from './components/views/DashboardView';
 import PatchesView from './components/views/PatchesView';
+import ResourcesView from './components/views/ResourcesView';
 import CategoriesView from './components/views/CategoriesView';
 import AppEditorView from './components/views/AppEditorView';
 import SettingsView from './components/views/SettingsView';
@@ -42,6 +43,7 @@ export default function App() {
 
         {currentTab === 'dashboard' && <DashboardView onNavigate={(tab) => setCurrentTab(tab)} />}
         {currentTab === 'patches' && <PatchesView onNotify={showToast} />}
+        {currentTab === 'resources' && <ResourcesView onNotify={showToast} />}
         {currentTab === 'categories' && <CategoriesView onNotify={showToast} />}
         {currentTab === 'editor' && <AppEditorView onNotify={showToast} />}
         {currentTab === 'settings' && <SettingsView user={user} />}

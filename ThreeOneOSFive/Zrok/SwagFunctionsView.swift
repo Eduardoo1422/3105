@@ -33,12 +33,12 @@ struct SwagFunctionsView: View {
                         Button(action: {}) {
                             Image(systemName: "waveform.path.ecg")
                                 .font(.system(size: 15, weight: .medium))
-                                .foregroundColor(.orange)
+                                .foregroundColor(ZrokTheme.accent)
                                 .frame(width: 36, height: 36)
                                 .background(Color.white.opacity(0.06))
                                 .clipShape(Circle())
                                 .overlay(
-                                    Circle().stroke(Color.orange.opacity(0.4), lineWidth: 1)
+                                    Circle().stroke(ZrokTheme.accent.opacity(0.4), lineWidth: 1)
                                 )
                         }
                     }
@@ -78,10 +78,10 @@ struct SwagFunctionsView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 16))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 16)
-                                            .stroke(Color.orange, lineWidth: 2)
+                                            .stroke(ZrokTheme.accent, lineWidth: 2)
                                     )
                             }
-                            .shadow(color: Color.orange.opacity(0.3), radius: 6)
+                            .shadow(color: ZrokTheme.accent.opacity(0.3), radius: 6)
 
                             Text("FREE FIRE")
                                 .font(.system(size: 16, weight: .bold))
@@ -174,13 +174,53 @@ struct SwagFunctionsView: View {
         .alert(isPresented: $showAlert) {
             Alert(title: Text("ZROK Patch"), message: Text(alertMessage ?? "Operação concluída"), dismissButton: .default(Text("OK")))
         }
+        .onAppear {
+            syncPersistedStates()
+        }
+    }
+
+    private func syncPersistedStates() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let mappings = [
+                ("hs_alto", "HS ALTO"),
+                ("hs_pescoco", "HS PESCOÇO"),
+                ("hs_peito", "HS PEITO"),
+                ("hs_barriga", "HS BARRIGA"),
+                ("hs_pescoco_antena", "HS PESCOÇO-ANTENA"),
+                ("hs_saci", "HS SACI")
+            ]
+            var newToggles: [String: Bool] = [:]
+            var newReceipts: [String: PatchTransactionReceipt] = [:]
+
+            for (key, resourceName) in mappings {
+                if let url = Bundle.main.url(forResource: resourceName, withExtension: "3105"),
+                   let data = try? Data(contentsOf: url),
+                   let summary = try? PatchPackageCodec.inspect(data) {
+                    if let receipt = DevicePatchService.latestReceipt(projectID: summary.packageID) {
+                        newToggles[key] = true
+                        newReceipts[key] = receipt
+                    } else {
+                        newToggles[key] = false
+                    }
+                } else {
+                    newToggles[key] = false
+                }
+            }
+
+            DispatchQueue.main.async {
+                for (k, v) in newToggles {
+                    toggleStates[k] = v
+                }
+                patchReceipts = newReceipts
+            }
+        }
     }
 
     private func functionRow(icon: String, title: String, subtitle: String, key: String, resourceName: String) -> some View {
         HStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 20))
-                .foregroundColor(.orange)
+                .foregroundColor(ZrokTheme.accent)
                 .frame(width: 32)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -206,7 +246,7 @@ struct SwagFunctionsView: View {
                 }
             ))
             .labelsHidden()
-            .toggleStyle(SwitchToggleStyle(tint: .orange))
+            .toggleStyle(SwitchToggleStyle(tint: ZrokTheme.accent))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
@@ -227,6 +267,16 @@ struct SwagFunctionsView: View {
                 }
 
                 let decoded = try PatchPackageCodec.decode(data, password: nil)
+                
+                // Prevent duplicate application if already applied
+                if let existingReceipt = DevicePatchService.latestReceipt(projectID: decoded.project.id) {
+                    DispatchQueue.main.async {
+                        patchReceipts[key] = existingReceipt
+                        toggleStates[key] = true
+                    }
+                    return
+                }
+
                 let receipt = try DevicePatchService.apply(project: decoded.project)
 
                 DispatchQueue.main.async {
@@ -245,13 +295,24 @@ struct SwagFunctionsView: View {
     }
 
     private func restorePatch(key: String, title: String) {
-        guard let receipt = patchReceipts[key] else {
-            // If no receipt recorded yet, perform clean local state toggle off
-            return
-        }
-
         DispatchQueue.global(qos: .userInitiated).async {
             do {
+                // Find receipt from dict or lookup latest receipt
+                var receiptToRestore = patchReceipts[key]
+                if receiptToRestore == nil,
+                   let url = Bundle.main.url(forResource: resourceNameFor(key: key), withExtension: "3105"),
+                   let data = try? Data(contentsOf: url),
+                   let decoded = try? PatchPackageCodec.decode(data, password: nil) {
+                    receiptToRestore = DevicePatchService.latestReceipt(projectID: decoded.project.id)
+                }
+
+                guard let receipt = receiptToRestore else {
+                    DispatchQueue.main.async {
+                        toggleStates[key] = false
+                    }
+                    return
+                }
+
                 try DevicePatchService.restore(receipt: receipt)
                 DispatchQueue.main.async {
                     patchReceipts.removeValue(forKey: key)
@@ -265,6 +326,18 @@ struct SwagFunctionsView: View {
                     showAlert = true
                 }
             }
+        }
+    }
+
+    private func resourceNameFor(key: String) -> String {
+        switch key {
+        case "hs_alto": return "HS ALTO"
+        case "hs_pescoco": return "HS PESCOÇO"
+        case "hs_peito": return "HS PEITO"
+        case "hs_barriga": return "HS BARRIGA"
+        case "hs_pescoco_antena": return "HS PESCOÇO-ANTENA"
+        case "hs_saci": return "HS SACI"
+        default: return "HS ALTO"
         }
     }
 }

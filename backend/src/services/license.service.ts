@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { LicenseStatus } from '@prisma/client';
 import { config } from '../config';
+import { LicenseError } from '../utils/licenseErrors';
 
 export class LicenseService {
   private static computeFingerprint(key: string): string {
@@ -29,42 +30,107 @@ export class LicenseService {
     return `ZROK-${gen(4)}-${gen(5)}`;
   }
 
-  static async createLicense(durationDays: number, maxDevices: number, notes?: string, adminId?: string) {
-    let key = this.generateSecureKey();
-    let fingerprint = this.computeFingerprint(key);
-    
-    // Ensure uniqueness
-    let exists = await db.licenseKey.findUnique({ where: { keyIdentifier: fingerprint } });
-    while (exists) {
+  static async checkKeyAvailability(rawKey: string): Promise<boolean> {
+    const normalized = rawKey.trim().toUpperCase();
+    if (!/^[A-Z0-9\-]{3,50}$/.test(normalized)) {
+      return false;
+    }
+    const fingerprint = this.computeFingerprint(normalized);
+    const existing = await db.licenseKey.findUnique({ where: { keyIdentifier: fingerprint } });
+    return !existing;
+  }
+
+  // --- Leituras administrativas (Missão 17: centralizam o acesso que o bot Telegram
+  // e futuros consumidores fazem; evitam queries Prisma espalhadas fora dos services) ---
+
+  /** Lista licenças mais recentes para o painel administrativo (bot Telegram). */
+  static async listLicenses(limit = 20, offset = 0) {
+    return db.licenseKey.findMany({
+      take: Math.max(1, Math.min(limit, 50)),
+      skip: Math.max(0, offset),
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  /** Total de licenças (para paginação). */
+  static async countLicenses(): Promise<number> {
+    return db.licenseKey.count();
+  }
+
+  /** Detalhe de uma licença com dispositivos vinculados. */
+  static async getLicenseById(licenseId: string) {
+    return db.licenseKey.findUnique({ where: { id: licenseId }, include: { devices: true } });
+  }
+
+  /** Métricas de uso consolidadas (totais, ativas, dispositivos). */
+  static async getUsageStats() {
+    const [totalKeys, activeKeys, linkedDevices] = await Promise.all([
+      db.licenseKey.count(),
+      db.licenseKey.count({ where: { status: LicenseStatus.ACTIVE } }),
+      db.device.count(),
+    ]);
+    return { totalKeys, activeKeys, linkedDevices };
+  }
+
+  static async createLicense(durationDays: number, maxDevices: number, notes?: string, adminId?: string, customKey?: string) {
+    let key: string;
+    if (customKey && customKey.trim().length > 0) {
+      key = customKey.trim().toUpperCase();
+      if (!/^[A-Z0-9\-]{3,50}$/.test(key)) {
+        throw new Error('Invalid custom key format. Must be alphanumeric uppercase with optional hyphens (3-50 chars).');
+      }
+      const available = await this.checkKeyAvailability(key);
+      if (!available) {
+        throw new Error('Custom key already exists or is unavailable');
+      }
+    } else {
       key = this.generateSecureKey();
-      fingerprint = this.computeFingerprint(key);
-      exists = await db.licenseKey.findUnique({ where: { keyIdentifier: fingerprint } });
+      let fingerprint = this.computeFingerprint(key);
+      let exists = await db.licenseKey.findUnique({ where: { keyIdentifier: fingerprint } });
+      while (exists) {
+        key = this.generateSecureKey();
+        fingerprint = this.computeFingerprint(key);
+        exists = await db.licenseKey.findUnique({ where: { keyIdentifier: fingerprint } });
+      }
     }
 
+    const fingerprint = this.computeFingerprint(key);
     const keyHash = await bcrypt.hash(key, 10);
-    const maskedKey = `ZROK-${key.split('-')[1]}-*****`;
-    
-    const license = await db.licenseKey.create({
-      data: {
-        keyIdentifier: fingerprint,
-        keyHash,
-        maskedKey,
-        durationDays,
-        status: LicenseStatus.ACTIVE,
-        expiresAt: null,
-        activatedAt: null,
-        maxDevices,
-        notes,
-        createdBy: adminId,
+    const maskedKey = key.includes('-') && key.startsWith('ZROK-') ? `ZROK-${key.split('-')[1]}-*****` : `${key.substring(0, Math.min(4, key.length))}-****`;
+
+    let license;
+    try {
+      license = await db.licenseKey.create({
+        data: {
+          keyIdentifier: fingerprint,
+          keyHash,
+          maskedKey,
+          durationDays,
+          status: LicenseStatus.ACTIVE,
+          expiresAt: null,
+          activatedAt: null,
+          maxDevices,
+          notes,
+          createdBy: adminId,
+        }
+      });
+    } catch (e: any) {
+      if (e.code === 'P2002') {
+        throw new Error('License key already exists');
       }
-    });
+      throw e;
+    }
 
     await db.auditLog.create({ data: { action: 'LICENSE_CREATED', targetId: license.id, actorId: adminId } });
     return { keyIdentifier: fingerprint, maskedKey, rawSecret: key, key };
   }
 
   static async validateLicense(key: string, deviceIdentifier: string, ip?: string) {
-    return await db.$transaction(async (prismaTx) => {
+    // Missão 17 — persistência do estado EXPIRED: o `throw` dentro da
+    // transação faria rollback do próprio update (o status nunca ficava
+    // gravado no banco). O id expirado é registrado aqui e gravado fora da tx.
+    let expiredLicenseId: string | undefined;
+    const tx = () => db.$transaction(async (prismaTx) => {
       const fingerprint = this.computeFingerprint(key);
       let license = await prismaTx.licenseKey.findUnique({ where: { keyIdentifier: fingerprint } });
       
@@ -73,13 +139,13 @@ export class LicenseService {
         license = await prismaTx.licenseKey.findUnique({ where: { keyIdentifier: key } });
       }
 
-      if (!license) throw new Error('Invalid license');
-      if (license.status === LicenseStatus.REVOKED) throw new Error('License revoked');
-      if (license.status === LicenseStatus.INACTIVE) throw new Error('License inactive');
-      if (license.status === LicenseStatus.PAUSED) throw new Error('License paused');
-      if (license.status === LicenseStatus.EXPIRED) throw new Error('License expired');
-      
-      if (!(await bcrypt.compare(key, license.keyHash))) throw new Error('Invalid license');
+      if (!license) throw new LicenseError('LICENSE_INVALID', 'Invalid license');
+      if (license.status === LicenseStatus.REVOKED) throw new LicenseError('LICENSE_REVOKED', 'License revoked');
+      if (license.status === LicenseStatus.INACTIVE) throw new LicenseError('LICENSE_INACTIVE', 'License inactive');
+      if (license.status === LicenseStatus.PAUSED) throw new LicenseError('LICENSE_PAUSED', 'License paused');
+      if (license.status === LicenseStatus.EXPIRED) throw new LicenseError('LICENSE_EXPIRED', 'License expired');
+
+      if (!(await bcrypt.compare(key, license.keyHash))) throw new LicenseError('LICENSE_INVALID', 'Invalid license');
 
       // Deferred Activation
       if (!license.activatedAt) {
@@ -94,9 +160,10 @@ export class LicenseService {
         license.expiresAt = expiresAt;
         await prismaTx.auditLog.create({ data: { action: 'LICENSE_ACTIVATED', targetId: license.id } });
       } else if (license.expiresAt && new Date() > license.expiresAt) {
-          await prismaTx.licenseKey.update({ where: { id: license.id }, data: { status: LicenseStatus.EXPIRED } });
-          await prismaTx.auditLog.create({ data: { action: 'LICENSE_EXPIRED', targetId: license.id } });
-          throw new Error('License expired');
+          // Não persistir dentro da tx: o throw abaixo faria rollback.
+          // O catch externo grava EXPIRED + audit em transação própria.
+          expiredLicenseId = license.id;
+          throw new LicenseError('LICENSE_EXPIRED', 'License expired');
       }
 
       const deviceCount = await prismaTx.device.count({ where: { licenseKeyId: license.id, active: true } });
@@ -105,7 +172,7 @@ export class LicenseService {
       });
 
       if (!device) {
-        if (deviceCount >= license.maxDevices) throw new Error('Device limit reached');
+        if (deviceCount >= license.maxDevices) throw new LicenseError('DEVICE_LIMIT_REACHED', 'Device limit reached');
         device = await prismaTx.device.create({
           data: { deviceIdentifier, licenseKeyId: license.id, lastIp: ip }
         });
@@ -138,6 +205,18 @@ export class LicenseService {
         usernameToken
       };
     });
+    try {
+      return await tx();
+    } catch (error) {
+      if (error instanceof LicenseError && error.code === 'LICENSE_EXPIRED' && expiredLicenseId) {
+        await db.licenseKey.update({
+          where: { id: expiredLicenseId },
+          data: { status: LicenseStatus.EXPIRED },
+        });
+        await db.auditLog.create({ data: { action: 'LICENSE_EXPIRED', targetId: expiredLicenseId } });
+      }
+      throw error;
+    }
   }
 
   static async registerUsername(licenseId: string, username: string, deviceIdentifier: string, usernameToken?: string) {
@@ -168,6 +247,11 @@ export class LicenseService {
       });
       
       if (!license) throw new Error('License not found');
+      // Missão 17 — estados das licenças: um token de registro emitido há até
+      // 15 min não pode concluir o registro se a licença foi pausada/revogada/
+      // expirada nesse meio-tempo (nenhuma operação é autorizada por estado
+      // local desatualizado).
+      if (license.status !== LicenseStatus.ACTIVE) throw new Error('License is not active');
       if (license.username) throw new Error('Username already registered');
       
       const isDeviceLinked = license.devices.some(d => d.deviceIdentifier === deviceIdentifier && d.active);
@@ -281,5 +365,162 @@ export class LicenseService {
     const newStatus = (lic.expiresAt && new Date() > lic.expiresAt) ? LicenseStatus.EXPIRED : LicenseStatus.ACTIVE;
     await db.licenseKey.update({ where: { id: licenseId }, data: { status: newStatus } });
     await db.auditLog.create({ data: { action: 'LICENSE_ENABLED', targetId: licenseId, actorId: adminId } });
+  }
+
+  static async migrateLegacyLicense(licenseId: string, adminId?: string) {
+    const license = await db.licenseKey.findUnique({ where: { id: licenseId } });
+    if (!license) throw new Error('License not found');
+
+    const legacyRegex = /^ZROK-[A-Z0-9]{3,8}-[A-Z0-9]{3,8}$/;
+    if (!legacyRegex.test(license.keyIdentifier)) {
+      throw new Error('License is not a valid legacy license or has already been migrated');
+    }
+
+    const allowedStatuses: LicenseStatus[] = [LicenseStatus.ACTIVE, LicenseStatus.PAUSED, LicenseStatus.EXPIRED];
+    if (!allowedStatuses.includes(license.status)) {
+      throw new Error(`License status ${license.status} is not eligible for migration`);
+    }
+
+    const oldKeyIdentifier = license.keyIdentifier;
+
+    let attempts = 0;
+    let newKey: string = '';
+    let newFingerprint: string = '';
+    let newHash: string = '';
+    let newMasked: string = '';
+
+    while (attempts < 5) {
+      newKey = this.generateSecureKey();
+      newFingerprint = this.computeFingerprint(newKey);
+      
+      const existing = await db.licenseKey.findUnique({ where: { keyIdentifier: newFingerprint } });
+      if (!existing) {
+        newHash = await bcrypt.hash(newKey, 10);
+        newMasked = newKey.includes('-') && newKey.startsWith('ZROK-') ? `ZROK-${newKey.split('-')[1]}-*****` : `${newKey.substring(0, Math.min(4, newKey.length))}-****`;
+        break;
+      }
+      attempts++;
+    }
+
+    if (attempts >= 5) {
+      throw new Error('Failed to generate unique secure key after multiple attempts due to collision');
+    }
+
+    try {
+      return await db.$transaction(async (prismaTx) => {
+        const updateResult = await prismaTx.licenseKey.updateMany({
+          where: {
+            id: licenseId,
+            keyIdentifier: oldKeyIdentifier,
+            status: { in: [LicenseStatus.ACTIVE, LicenseStatus.PAUSED, LicenseStatus.EXPIRED] }
+          },
+          data: {
+            keyIdentifier: newFingerprint,
+            keyHash: newHash,
+            maskedKey: newMasked
+          }
+        });
+
+        if (updateResult.count === 0) {
+          throw new Error('Concurrent modification or license state changed during migration');
+        }
+
+        await prismaTx.auditLog.create({
+          data: {
+            action: 'LICENSE_MIGRATED',
+            targetId: licenseId,
+            actorId: adminId,
+            details: `Migrated legacy license to single key format (masked: ${newMasked})`
+          }
+        });
+
+        return { keyIdentifier: newFingerprint, maskedKey: newMasked, key: newKey };
+      });
+    } catch (e: any) {
+      if (e.code === 'P2002') {
+        const target = e.meta?.target;
+        const isKeyId = (Array.isArray(target) && target.includes('keyIdentifier')) || (typeof target === 'string' && target.includes('keyIdentifier'));
+        if (isKeyId) {
+          throw new Error('License key collision detected on keyIdentifier');
+        }
+      }
+      throw e;
+    }
+  }
+
+  static async rotateLicense(licenseId: string, adminId?: string) {
+    const license = await db.licenseKey.findUnique({ where: { id: licenseId } });
+    if (!license) throw new Error('License not found');
+
+    const allowedStatuses: LicenseStatus[] = [LicenseStatus.ACTIVE, LicenseStatus.PAUSED, LicenseStatus.EXPIRED];
+    if (!allowedStatuses.includes(license.status)) {
+      throw new Error(`License status ${license.status} is not eligible for rotation`);
+    }
+
+    const oldKeyIdentifier = license.keyIdentifier;
+    const oldStatus = license.status;
+
+    let attempts = 0;
+    let newKey: string = '';
+    let newFingerprint: string = '';
+    let newHash: string = '';
+    let newMasked: string = '';
+
+    while (attempts < 5) {
+      newKey = this.generateSecureKey();
+      newFingerprint = this.computeFingerprint(newKey);
+      const existing = await db.licenseKey.findUnique({ where: { keyIdentifier: newFingerprint } });
+      if (!existing) {
+        newHash = await bcrypt.hash(newKey, 10);
+        newMasked = newKey.includes('-') && newKey.startsWith('ZROK-') ? `ZROK-${newKey.split('-')[1]}-*****` : `${newKey.substring(0, Math.min(4, newKey.length))}-****`;
+        break;
+      }
+      attempts++;
+    }
+
+    if (attempts >= 5) {
+      throw new Error('Failed to generate unique secure key after multiple attempts during rotation');
+    }
+
+    try {
+      return await db.$transaction(async (prismaTx) => {
+        const updateResult = await prismaTx.licenseKey.updateMany({
+          where: {
+            id: licenseId,
+            keyIdentifier: oldKeyIdentifier,
+            status: oldStatus
+          },
+          data: {
+            keyIdentifier: newFingerprint,
+            keyHash: newHash,
+            maskedKey: newMasked
+          }
+        });
+
+        if (updateResult.count === 0) {
+          throw new Error('Concurrent modification or license state changed during rotation');
+        }
+
+        await prismaTx.auditLog.create({
+          data: {
+            action: 'LICENSE_ROTATED',
+            targetId: licenseId,
+            actorId: adminId,
+            details: `Rotated license credentials (masked: ${newMasked})`
+          }
+        });
+
+        return { keyIdentifier: newFingerprint, maskedKey: newMasked, key: newKey };
+      });
+    } catch (e: any) {
+      if (e.code === 'P2002') {
+        const target = e.meta?.target;
+        const isKeyId = (Array.isArray(target) && target.includes('keyIdentifier')) || (typeof target === 'string' && target.includes('keyIdentifier'));
+        if (isKeyId) {
+          throw new Error('License key collision detected during rotation');
+        }
+      }
+      throw e;
+    }
   }
 }

@@ -10,7 +10,7 @@ enum ZrokKeychainStore {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: "rawSecret"
+            kSecAttrAccount as String: "licenseKey"
         ]
         let attributes: [String: Any] = [
             kSecValueData as String: data,
@@ -29,7 +29,7 @@ enum ZrokKeychainStore {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: "rawSecret",
+            kSecAttrAccount as String: "licenseKey",
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -43,7 +43,7 @@ enum ZrokKeychainStore {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: "rawSecret"
+            kSecAttrAccount as String: "licenseKey"
         ]
         SecItemDelete(query as CFDictionary)
     }

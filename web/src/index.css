@@ -67,7 +67,8 @@ body {
 .sidebar-logo {
   width: 32px;
   height: 32px;
-  background: linear-gradient(135deg, #8b5cf6, #ec4899);
+  /* Missão 17: sólido no lugar do gradiente chamativo — identidade do painel. */
+  background: var(--accent);
   border-radius: 8px;
   display: flex;
   align-items: center;
@@ -533,7 +534,8 @@ label {
 .brand-mark {
   width: 48px;
   height: 48px;
-  background: linear-gradient(135deg, #8b5cf6, #ec4899);
+  /* Missão 17: sólido no lugar do gradiente chamativo — identidade do painel. */
+  background: var(--accent);
   border-radius: 12px;
   display: flex;
   align-items: center;
@@ -585,4 +587,107 @@ label {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+/* ── Busca / filtros (Missão 17.9) ─────────────────────────────── */
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--border-color);
+  flex-wrap: wrap;
+}
+
+.search-input {
+  flex: 1;
+  min-width: 200px;
+  max-width: 420px;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.search-input:focus {
+  border-color: var(--border-focus);
+}
+
+.filter-select {
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--text-primary);
+  outline: none;
+  cursor: pointer;
+}
+
+.filter-count {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* ── Responsividade (Missão 17.9) ───────────────────────────────── */
+.table-container {
+  overflow-x: auto;
+}
+
+@media (max-width: 900px) {
+  .sidebar {
+    position: static;
+    width: 100%;
+    height: auto;
+    flex-direction: row;
+    align-items: center;
+    border-right: none;
+    border-bottom: 1px solid var(--border-color);
+    overflow-x: auto;
+  }
+
+  .sidebar-header,
+  .sidebar-footer {
+    display: none;
+  }
+
+  .sidebar-nav {
+    flex-direction: row;
+    padding: 8px;
+    gap: 4px;
+  }
+
+  .main-content {
+    margin-left: 0;
+  }
+
+  .header {
+    padding: 0 16px;
+    height: auto;
+    min-height: 60px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .content-body {
+    padding: 16px;
+  }
+
+  .grid-4 {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+  }
+
+  .modal-card {
+    max-width: calc(100vw - 32px) !important;
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
 }

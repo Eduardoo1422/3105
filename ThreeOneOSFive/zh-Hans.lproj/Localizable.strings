@@ -667,3 +667,10 @@
 "settings.developer_mode_footer" = "开发者模式会在主导航中添加“文件”。“文件”可以浏览和修改应用容器。";
 "wallpaper.package_details" = "软件包详情";
 "wallpaper.package_files" = "%lld 个文件";
+
+"settings.license" = "许可证";
+"settings.logout" = "登出 / 切换许可证";
+"settings.logout_footer" = "从本设备移除已存储的许可证密钥。您需要输入有效的许可证才能继续使用 ZROK 功能。";
+"settings.logout_confirm_title" = "确定登出？";
+"settings.logout_confirm_message" = "这将从本设备移除您的许可证。您需要重新输入有效的许可证密钥才能访问 ZROK 功能。";
+"settings.logout_confirm" = "登出";

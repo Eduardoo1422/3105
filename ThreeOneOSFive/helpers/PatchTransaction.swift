@@ -990,4 +990,56 @@ enum PatchTransaction {
     private static func containerFingerprint(_ url: URL) -> Data {
         digest(Data(PatchPathValidator.canonicalFileURL(url).path.utf8))
     }
+
+    @discardableResult
+    static func cleanupInactiveBackups(
+        backupRoot: URL,
+        fileManager: FileManager = .default
+    ) -> Int {
+        guard let projectDirectories = try? fileManager.contentsOfDirectory(
+            at: backupRoot,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+
+        var cleanedCount = 0
+        var activeTransactionIDs = Set<UUID>()
+
+        for directory in projectDirectories {
+            guard let projectID = UUID(uuidString: directory.lastPathComponent),
+                  let receipt = latestReceipt(projectID: projectID, backupRoot: backupRoot, fileManager: fileManager)
+            else { continue }
+            activeTransactionIDs.insert(receipt.id)
+        }
+
+        for directory in projectDirectories {
+            guard let contents = try? fileManager.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+
+            for txDir in contents {
+                let journalURL = txDir.appendingPathComponent(journalFilename)
+                guard let journal = try? readJournal(journalURL),
+                      (minimumSchemaVersion...schemaVersion).contains(journal.schemaVersion) else {
+                    continue
+                }
+
+                let isTerminal = journal.status == .restored || journal.status == .rolledBack
+                let isSuperseded = journal.status == .applied && !activeTransactionIDs.contains(journal.transactionID)
+
+                if isTerminal || isSuperseded {
+                    do {
+                        try fileManager.removeItem(at: txDir)
+                        cleanedCount += 1
+                        log("patch: safely cleaned inactive transaction directory \(txDir.lastPathComponent)")
+                    } catch {
+                        log("patch: failed to clean inactive transaction directory \(txDir.lastPathComponent): \(error)")
+                    }
+                }
+            }
+        }
+        return cleanedCount
+    }
 }

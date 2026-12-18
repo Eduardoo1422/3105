@@ -87,6 +87,10 @@ model Feature {
   iconName    String
   enabled     Boolean    @default(true)
   status      String     @default("GREEN")
+  // Safe removal: a "deleted" patch is only flagged (archived), never
+  // destroyed — resources, version history and stored files are preserved
+  // and the patch can be restored. NULL means active in the admin list.
+  deletedAt   DateTime?
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
   category    Category   @relation(fields: [categoryId], references: [id])
@@ -123,6 +127,10 @@ model ResourceVersion {
   releaseNotes       String?
   createdAt          DateTime @default(now())
   resource           Resource @relation(fields: [resourceId], references: [id])
+  // Same version label can never exist twice for one resource — the
+  // database itself guarantees it (migration 20261210200000), even under
+  // concurrent uploads.
+  @@unique([resourceId, version])
 }
 
 model AuditLog {

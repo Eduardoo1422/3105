@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { AuthService } from '../services/core.service';
 import { LicenseService } from '../services/license.service';
+import { LicenseError } from '../utils/licenseErrors';
 import { FeatureService, StorageService } from '../services/data.service';
 import { db } from '../db';
 import fs from 'fs';
@@ -21,12 +22,24 @@ export const AuthController = {
 export const LicenseController = {
   validate: async (req: Request, res: Response) => {
     try {
-      const { key, deviceIdentifier } = req.body;
+      const { key, deviceIdentifier } = req.body ?? {};
+      if (typeof key !== 'string' || !key.trim() || typeof deviceIdentifier !== 'string' || !deviceIdentifier.trim()) {
+        const err = new LicenseError('INVALID_REQUEST', 'key and deviceIdentifier are required');
+        return res.status(LicenseError.httpStatus(err.code)).json(err.toJSON());
+      }
       const ip = req.ip || (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress;
       const result = await LicenseService.validateLicense(key, deviceIdentifier, ip);
       res.json(result);
     } catch (e: any) {
-      res.status(401).json({ error: e.message });
+      // Typed license errors carry a stable `code` the iOS client keys off of
+      // (never the human-readable message). Anything else is an unexpected
+      // server failure and must never be reported as a license rejection.
+      if (e instanceof LicenseError) {
+        res.status(LicenseError.httpStatus(e.code)).json(e.toJSON());
+      } else {
+        console.error('[license/validate] unexpected error:', e);
+        res.status(500).json({ error: 'Internal error', code: 'INTERNAL_ERROR' });
+      }
     }
   },
 
@@ -45,7 +58,20 @@ export const FeatureController = {
   bootstrap: async (req: Request, res: Response) => {
     try {
       const features = await FeatureService.getAll();
-      res.json({ features });
+      // Missão 17: endpoint público — não expor o caminho interno de
+      // armazenamento (storageKey). O app iOS consome o catálogo publicado
+      // via /config/published; o painel só precisa de metadados.
+      const sanitize = (f: any) => ({
+        ...f,
+        resources: (f.resources || []).map((r: any) => {
+          const { storageKey: _omit, versions, ...rest } = r;
+          return {
+            ...rest,
+            versions: (versions || []).map(({ storageKey: _vOmit, ...v }: any) => v),
+          };
+        }),
+      });
+      res.json({ features: features.map(sanitize) });
     } catch (e: any) {
       res.status(500).json({ error: 'Internal error' });
     }
@@ -72,8 +98,18 @@ export const ResourceClientController = {
         }
       });
 
-      if (!resource || !resource.feature.enabled || !resource.feature.category.enabled) {
+      // deletedAt: an archived patch must never be downloadable by direct id
+      // (Missão 17 — defense in depth alongside the update guard).
+      if (!resource || resource.feature.deletedAt || !resource.feature.enabled || !resource.feature.category.enabled) {
         return res.status(404).json({ error: 'Resource not found or feature disabled' });
+      }
+
+      // Operational state gate (Missão 14): a patch in development (RED) is
+      // not released for execution — explicit refusal instead of serving a
+      // package the operator has not approved. YELLOW (Em manutenção) stays
+      // downloadable with a warning shown by the UI.
+      if (resource.feature.status === 'RED') {
+        return res.status(409).json({ error: 'Patch is under development and not released yet', code: 'PATCH_IN_DEVELOPMENT' });
       }
 
       const version = resource.versions?.[0];
@@ -81,18 +117,42 @@ export const ResourceClientController = {
         return res.status(404).json({ error: 'Resource version not found' });
       }
 
-      const filePath = StorageService.getFilePath(version.storageKey);
-      
-      // Verify storage file integrity (SHA256)
-      const fileBuffer = fs.readFileSync(filePath);
+      // Verify storage file integrity (SHA256). Resolving the path can also
+      // fail (missing file / invalid key) and MUST NOT fall into the generic
+      // outer catch, which used to report it as a misleading 401 — a missing
+      // package is a storage problem (500 STORAGE_ERROR), not an auth one.
+      let filePath: string;
+      let fileBuffer: Buffer;
+      try {
+        filePath = StorageService.getFilePath(version.storageKey);
+        fileBuffer = fs.readFileSync(filePath);
+      } catch (readError: any) {
+        console.error(`[download] stored file unreadable: resource=${req.params.id} version=${version.version} key=${version.storageKey} err=${readError?.message}`);
+        return res.status(500).json({ error: 'Stored package file is missing or unreadable', code: 'STORAGE_ERROR' });
+      }
       const computedHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
       if (computedHash !== version.sha256) {
-        return res.status(500).json({ error: 'Stored resource integrity validation failed' });
+        console.error(`[download] integrity failure: resource=${req.params.id} version=${version.version} expected=${version.sha256} actual=${computedHash}`);
+        return res.status(500).json({ error: 'Stored resource integrity validation failed', code: 'INTEGRITY_ERROR' });
       }
 
       const downloadName = version.targetFilename || resource.filename;
+
+      // Best-effort audit trail: records that a device is actively using
+      // this patch. Safe removal reports recent downloads as evidence of
+      // active use. A logging failure must never block the download.
+      db.auditLog.create({
+        data: { action: 'RESOURCE_DOWNLOADED', targetId: resource.id, details: `version ${version.version}` }
+      }).catch(() => {});
+
       res.download(filePath, downloadName);
     } catch (e: any) {
+      // Missão 17 — contrato tipado: erros de licença devem carregar o `code`
+      // (ex.: LICENSE_REVOKED) para o iOS invalidar a sessão local. O 401
+      // genérico caía no `default` do app e mantinha a sessão viva.
+      if (e instanceof LicenseError) {
+        return res.status(LicenseError.httpStatus(e.code)).json(e.toJSON());
+      }
       res.status(401).json({ error: e.message || 'Unauthorized download' });
     }
   }

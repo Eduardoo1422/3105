@@ -29,7 +29,7 @@ struct ZrokRegisterUsernameView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Nome de usuário")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.orange)
+                        .foregroundColor(ZrokTheme.accent)
 
                     TextField("", text: $username, prompt: Text("Mínimo 3 caracteres").foregroundColor(.gray))
                         .textFieldStyle(.plain)
@@ -40,7 +40,7 @@ struct ZrokRegisterUsernameView: View {
                         .font(.system(size: 15))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(errorMessage != nil ? Color.red.opacity(0.8) : Color.orange.opacity(0.4), lineWidth: 1)
+                                .stroke(errorMessage != nil ? Color.red.opacity(0.8) : ZrokTheme.accent.opacity(0.4), lineWidth: 1)
                         )
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
@@ -66,7 +66,7 @@ struct ZrokRegisterUsernameView: View {
                             Spacer()
                         }
                         .padding(.vertical, 14)
-                        .background(Color.orange)
+                        .background(ZrokTheme.accent)
                         .cornerRadius(12)
                     }
                     .disabled(isLoading || username.count < 3)

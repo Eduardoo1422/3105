@@ -10,7 +10,7 @@ struct ZrokKeyAuthView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color(hex: "#0b0f19").ignoresSafeArea()
 
             ScrollView {
                 VStack(spacing: 28) {
@@ -19,11 +19,11 @@ struct ZrokKeyAuthView: View {
                     // App Logo / Brand Icon
                     ZStack {
                         RoundedRectangle(cornerRadius: 24)
-                            .fill(Color.orange.opacity(0.15))
+                            .fill(Color(hex: "#131c31"))
                             .frame(width: 84, height: 84)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 24)
-                                    .stroke(Color.orange.opacity(0.6), lineWidth: 1.5)
+                                    .stroke(Color(hex: "#3b82f6"), lineWidth: 1.5)
                             )
                         Image("foto-logo")
                             .resizable()
@@ -33,30 +33,30 @@ struct ZrokKeyAuthView: View {
                     }
 
                     VStack(spacing: 8) {
-                        Text("ZROK")
-                            .font(.system(size: 28, weight: .bold))
-                            .foregroundColor(.white)
+                        Text("ZROK EXTERNAL")
+                            .font(.system(size: 26, weight: .bold))
+                            .foregroundColor(Color(hex: "#f8fafc"))
                         Text("Authentication Required")
                             .font(.system(size: 14))
-                            .foregroundColor(.gray)
+                            .foregroundColor(Color(hex: "#94a3b8"))
                     }
 
                     // Key Input Card
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Enter your key")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.orange)
+                            .foregroundColor(Color(hex: "#3b82f6"))
 
-                        TextField("", text: $keyInput, prompt: Text("Enter your key").foregroundColor(.gray))
+                        TextField("", text: $keyInput, prompt: Text("Enter your key (e.g. ZROK-XXXX-YYYYY)").foregroundColor(Color(hex: "#64748b")))
                             .textFieldStyle(.plain)
                             .padding(14)
-                            .background(Color.white.opacity(0.06))
+                            .background(Color(hex: "#0f172a"))
                             .cornerRadius(12)
-                            .foregroundColor(.white)
+                            .foregroundColor(Color(hex: "#f8fafc"))
                             .font(.system(size: 15))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12)
-                                    .stroke(errorMessage != nil ? Color.red.opacity(0.8) : Color.orange.opacity(0.4), lineWidth: 1)
+                                    .stroke(errorMessage != nil ? Color.red : Color(hex: "#3b82f6").opacity(0.5), lineWidth: 1)
                             )
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
@@ -75,28 +75,25 @@ struct ZrokKeyAuthView: View {
                                     ProgressView()
                                         .tint(.white)
                                 } else {
-                                    Text("Confirm")
+                                    Text("Activate")
                                         .font(.system(size: 16, weight: .bold))
                                         .foregroundColor(.white)
                                 }
                                 Spacer()
                             }
                             .padding(.vertical, 14)
-                            .background(
-                                LinearGradient(colors: [Color.orange, Color.red], startPoint: .leading, endPoint: .trailing)
-                            )
+                            .background(Color(hex: "#3b82f6"))
                             .cornerRadius(12)
-                            .shadow(color: Color.orange.opacity(0.3), radius: 6, y: 3)
                         }
                         .disabled(isLoading || keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .opacity((isLoading || keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ? 0.6 : 1.0)
                     }
                     .padding(24)
-                    .background(Color.white.opacity(0.03))
+                    .background(Color(hex: "#131c31"))
                     .cornerRadius(20)
                     .overlay(
                         RoundedRectangle(cornerRadius: 20)
-                            .stroke(Color.white.opacity(0.1), lineWidth: 1)
+                            .stroke(Color(hex: "#1e293b"), lineWidth: 1)
                     )
                     .padding(.horizontal, 20)
 
@@ -122,36 +119,14 @@ struct ZrokKeyAuthView: View {
         isLoading = true
         errorMessage = nil
 
-        // Parse key input: expects "keyIdentifier secret" or "keyIdentifier:secret"
-        var keyIdentifier = trimmed
-        var rawSecret = ""
-
-        if trimmed.contains(" ") {
-            let parts = trimmed.split(separator: " ", maxSplits: 1)
-            if parts.count == 2 {
-                keyIdentifier = String(parts[0])
-                rawSecret = String(parts[1])
-            }
-        } else if trimmed.contains(":") {
-            let parts = trimmed.split(separator: ":", maxSplits: 1)
-            if parts.count == 2 {
-                keyIdentifier = String(parts[0])
-                rawSecret = String(parts[1])
-            }
-        }
-
-        guard !rawSecret.isEmpty else {
-            isLoading = false
-            errorMessage = "Formato inválido. Insira ID e Secret (ex: ZROK-XXX ZROK-YYY)."
-            return
-        }
+        let key = trimmed.uppercased()
 
         Task {
             guard let baseURL = ZrokEnvironment.baseURL,
                   let url = URL(string: "\(baseURL)/license/validate") else {
                 await MainActor.run {
                     isLoading = false
-                    errorMessage = "URL do backend ZROK não configurada."
+                    errorMessage = "Backend connection URL not configured."
                 }
                 return
             }
@@ -164,15 +139,14 @@ struct ZrokKeyAuthView: View {
             let deviceIdentifier = UIDevice.current.identifierForVendor?.uuidString ?? "ios-client-device"
 
             let payload: [String: Any] = [
-                "keyIdentifier": keyIdentifier,
-                "rawSecret": rawSecret,
+                "key": key,
                 "deviceIdentifier": deviceIdentifier
             ]
 
             guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
                 await MainActor.run {
                     isLoading = false
-                    errorMessage = "Erro ao serializar solicitação de chave."
+                    errorMessage = "Failed to serialize activation request."
                 }
                 return
             }
@@ -183,46 +157,90 @@ struct ZrokKeyAuthView: View {
                 guard let httpResponse = response as? HTTPURLResponse else {
                     await MainActor.run {
                         isLoading = false
-                        errorMessage = "Resposta inválida do servidor."
+                        errorMessage = "Invalid server response."
                     }
                     return
                 }
 
                 if (200...299).contains(httpResponse.statusCode) {
-                    // Parse JSON response to verify success structure (strictly require ACTIVE status)
                     if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                       json["status"] as? String == "ACTIVE" {
-                        let needsUsername = json["needsUsername"] as? Bool ?? false
-                        if needsUsername, let token = json["usernameToken"] as? String, let licenseId = json["licenseId"] as? String {
-                            UserDefaults.standard.set(token, forKey: "ZrokUsernameToken")
-                            UserDefaults.standard.set(licenseId, forKey: "ZrokLicenseId")
-                        }
-                        // Persist session ONLY after confirmed valid response
-                        let saved = ZrokPatchDownloadManager.saveActivationSession(keyIdentifier: keyIdentifier, rawSecret: rawSecret)
-                        await MainActor.run {
-                            isLoading = false
-                            if saved {
-                                if needsUsername {
-                                    showRegisterUsername = true
-                                } else {
-                                    isAuthenticated = true
-                                }
-                            } else {
-                                errorMessage = "Falha ao salvar credenciais no Keychain seguro."
+                       let status = json["status"] as? String {
+                        if status == "PAUSED" {
+                            await MainActor.run {
+                                isLoading = false
+                                errorMessage = "License paused. Access is temporarily suspended."
                             }
+                            return
                         }
-                    } else {
-                        await MainActor.run {
-                            isLoading = false
-                            errorMessage = "Resposta de licença inválida do servidor."
+                        if status == "REVOKED" {
+                            await MainActor.run {
+                                isLoading = false
+                                errorMessage = "License revoked. Please enter a valid key."
+                            }
+                            return
+                        }
+                        if status == "EXPIRED" {
+                            await MainActor.run {
+                                isLoading = false
+                                errorMessage = "License expired. Please renew your key."
+                            }
+                            return
+                        }
+                        if status == "ACTIVE" {
+                            let needsUsername = json["needsUsername"] as? Bool ?? false
+                            if needsUsername, let token = json["usernameToken"] as? String, let licenseId = json["licenseId"] as? String {
+                                UserDefaults.standard.set(token, forKey: "ZrokUsernameToken")
+                                UserDefaults.standard.set(licenseId, forKey: "ZrokLicenseId")
+                            }
+                            let saved = ZrokPatchDownloadManager.saveActivationSession(key: key)
+                            await MainActor.run {
+                                isLoading = false
+                                if saved {
+                                    if needsUsername {
+                                        showRegisterUsername = true
+                                    } else {
+                                        isAuthenticated = true
+                                    }
+                                } else {
+                                    errorMessage = "Failed to securely save credentials to Keychain."
+                                }
+                            }
+                            return
                         }
                     }
+                    await MainActor.run {
+                        isLoading = false
+                        errorMessage = "Invalid license response structure."
+                    }
                 } else {
-                    // Extract error message from backend if available
-                    var serverErrorMsg = "Key inválida, expirada ou limite excedido (HTTP \(httpResponse.statusCode))"
-                    if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                       let errStr = json["error"] as? String {
-                        serverErrorMsg = errStr
+                    // Typed error contract (backend/src/utils/licenseErrors.ts):
+                    // map stable codes to clear user-facing messages instead of
+                    // pattern-matching free-form server text.
+                    let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                    let code = json?["code"] as? String
+                    let message = json?["error"] as? String
+                    let serverErrorMsg: String
+                    switch code {
+                    case "LICENSE_INVALID":
+                        serverErrorMsg = "Invalid key. Please check it and try again."
+                    case "LICENSE_PAUSED":
+                        serverErrorMsg = "License paused. Access is temporarily suspended."
+                    case "LICENSE_REVOKED":
+                        serverErrorMsg = "License revoked. Please enter a valid key."
+                    case "LICENSE_EXPIRED":
+                        serverErrorMsg = "License expired. Please renew your key."
+                    case "LICENSE_INACTIVE":
+                        serverErrorMsg = "License is inactive. Please contact support."
+                    case "DEVICE_LIMIT_REACHED":
+                        serverErrorMsg = "Device limit reached. Remove another device or contact support."
+                    case "INVALID_REQUEST":
+                        serverErrorMsg = "Invalid request. Please try again."
+                    case "RATE_LIMITED":
+                        serverErrorMsg = "Too many attempts. Please wait a minute and try again."
+                    case "INTERNAL_ERROR":
+                        serverErrorMsg = "Server error. Please try again later."
+                    default:
+                        serverErrorMsg = message ?? "Invalid key, expired, or device limit reached (HTTP \(httpResponse.statusCode))"
                     }
                     await MainActor.run {
                         isLoading = false
@@ -232,7 +250,7 @@ struct ZrokKeyAuthView: View {
             } catch {
                 await MainActor.run {
                     isLoading = false
-                    errorMessage = "Erro de conexão com o servidor: \(error.localizedDescription)"
+                    errorMessage = "Connection error: \(error.localizedDescription)"
                 }
             }
         }

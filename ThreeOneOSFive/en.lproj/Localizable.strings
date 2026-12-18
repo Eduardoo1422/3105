@@ -667,3 +667,10 @@
 "settings.developer_mode_footer" = "Developer Mode adds Files to the main navigation. Files can browse and modify application containers.";
 "wallpaper.package_details" = "Package Details";
 "wallpaper.package_files" = "%lld files";
+
+"settings.license" = "License";
+"settings.logout" = "Sign Out / Switch License";
+"settings.logout_footer" = "Removes the stored license key from this device. You will need to enter a valid license to continue using ZROK features.";
+"settings.logout_confirm_title" = "Sign Out?";
+"settings.logout_confirm_message" = "This will remove your license from this device. You will need to enter a valid license key to access ZROK features again.";
+"settings.logout_confirm" = "Sign Out";

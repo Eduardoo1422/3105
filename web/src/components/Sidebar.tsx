@@ -1,6 +1,6 @@
 import type { AuthUser } from '../types';
 
-export type TabType = 'dashboard' | 'patches' | 'categories' | 'editor' | 'settings';
+export type TabType = 'dashboard' | 'patches' | 'resources' | 'categories' | 'editor' | 'settings';
 
 interface SidebarProps {
   currentTab: TabType;
@@ -10,12 +10,16 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ currentTab, onSelectTab, user, onLogout }: SidebarProps) {
+  // Missão 17.9: rótulos em PT-BR refletindo a divisão de responsabilidades
+  // real do painel — HS/recursos (features) e patches .3105 (arquivos).
+  // Keys/licenças NÃO aparecem aqui: são responsabilidade do bot Telegram.
   const menuItems: { id: TabType; label: string; icon: string }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: '📊' },
-    { id: 'patches', label: 'Patches & Features', icon: '📦' },
-    { id: 'categories', label: 'Categories', icon: '🏷️' },
-    { id: 'editor', label: 'App Layout Editor', icon: '📱' },
-    { id: 'settings', label: 'Settings', icon: '⚙️' },
+    { id: 'patches', label: 'Gestão de HS', icon: '🎯' },
+    { id: 'resources', label: 'Patches .3105', icon: '📦' },
+    { id: 'categories', label: 'Categorias', icon: '🏷️' },
+    { id: 'editor', label: 'Catálogo iOS', icon: '📱' },
+    { id: 'settings', label: 'Configurações', icon: '⚙️' },
   ];
 
   return (

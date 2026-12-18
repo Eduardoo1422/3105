@@ -9,6 +9,14 @@ interface AppElement {
   type: 'toggle' | 'action' | 'info' | 'card' | 'separator';
   enabled: boolean;
   order: number;
+  // Contract fields (Missão 14) — present on elements published from a real
+  // patch. `action` elements REQUIRE resourceId (enforced by the backend
+  // schema), so manual elements without a package must use another type.
+  resourceId?: string;
+  version?: string;
+  status?: 'GREEN' | 'YELLOW' | 'RED';
+  sha256?: string;
+  targetBundleId?: string;
 }
 
 interface AppTab {
@@ -67,7 +75,10 @@ const DEFAULT_PAYLOAD: AppConfigPayload = {
       order: 0,
       elements: [
         { id: 'elem-1', name: 'Anti-Ban Protection', description: 'Advanced kernel telemetry shield active for Free Fire', icon: '🛡️', type: 'toggle', enabled: true, order: 0 },
-        { id: 'elem-2', name: 'Instant Patch Loader', description: 'Inject memory patches and bundles on startup', icon: '⚡', type: 'action', enabled: true, order: 1 }
+        // Placeholder content without a package: rendered as passive info.
+        // Real executable elements come from publishing a patch (resourceId
+        // required by the backend contract).
+        { id: 'elem-2', name: 'Instant Patch Loader', description: 'Inject memory patches and bundles on startup', icon: '⚡', type: 'info', enabled: true, order: 1 }
       ]
     },
     {
@@ -76,7 +87,7 @@ const DEFAULT_PAYLOAD: AppConfigPayload = {
       icon: '🧹',
       order: 1,
       elements: [
-        { id: 'elem-3', name: 'Cache Cleaner', description: 'Purge temporary game assets and logs', icon: '🗑️', type: 'action', enabled: true, order: 0 }
+        { id: 'elem-3', name: 'Cache Cleaner', description: 'Purge temporary game assets and logs', icon: '🗑️', type: 'info', enabled: true, order: 0 }
       ]
     }
   ],
@@ -302,6 +313,20 @@ export default function AppEditorView({ onNotify }: AppEditorViewProps) {
 
     const targetTab = draft.tabs.find((t) => t.id === selectedTabId);
     if (!targetTab) return;
+
+    // Contract guard (Missão 14): an element of type "action" is executable
+    // on iOS and therefore MUST reference a published resource. Blocks the
+    // creation of "false patches" before the backend rejects the draft.
+    if (elemModalType === 'action') {
+      const existingResourceId = editingElement?.resourceId;
+      if (!existingResourceId) {
+        onNotify(
+          'Elementos do tipo Action exigem um recurso publicado (resourceId). Publique o patch na aba Patches — não é possível criar uma ação manual sem pacote.',
+          'error'
+        );
+        return;
+      }
+    }
 
     if (editingElement) {
       const updatedElements = targetTab.elements.map((el) =>
@@ -778,8 +803,10 @@ export default function AppEditorView({ onNotify }: AppEditorViewProps) {
             </div>
 
             <div style={{ padding: '16px', background: `linear-gradient(135deg, ${draft.theme.cardBackground}, ${draft.theme.background})`, borderBottom: `1px solid ${draft.theme.borderColor}`, textAlign: 'center' }}>
-              <div style={{ width: '48px', height: '48px', margin: '0 auto 8px', borderRadius: '12px', background: 'linear-gradient(135deg, #ef4444, #f59e0b)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '24px' }}>
-                🔥
+              {/* Espelho do ZrokGameHeader real (iOS): o app publicado exibe um
+                  escudo sobre o fundo do tema — sem gradiente decorativo. */}
+              <div style={{ width: '48px', height: '48px', margin: '0 auto 8px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '28px' }}>
+                🛡️
               </div>
               <div style={{ fontSize: '15px', fontWeight: 700, color: draft.theme.textColor }}>{draft.hero.title}</div>
               <div style={{ fontSize: '11px', color: draft.theme.secondaryText, marginTop: '2px' }}>{draft.hero.subtitle}</div>

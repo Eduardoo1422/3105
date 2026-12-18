@@ -667,3 +667,10 @@
 "settings.developer_mode_footer" = "Chế độ nhà phát triển thêm mục Tệp vào thanh điều hướng chính. Tệp có thể duyệt và chỉnh sửa container ứng dụng.";
 "wallpaper.package_details" = "Chi tiết gói";
 "wallpaper.package_files" = "%lld tệp";
+
+"settings.license" = "Giấy phép";
+"settings.logout" = "Đăng xuất / Đổi giấy phép";
+"settings.logout_footer" = "Xóa khóa giấy phép đã lưu khỏi thiết bị này. Bạn sẽ cần nhập giấy phép hợp lệ để tiếp tục dùng tính năng ZROK.";
+"settings.logout_confirm_title" = "Đăng xuất?";
+"settings.logout_confirm_message" = "Thao tác này sẽ xóa giấy phép khỏi thiết bị này. Bạn sẽ cần nhập khóa giấy phép hợp lệ để truy cập lại các tính năng ZROK.";
+"settings.logout_confirm" = "Đăng xuất";

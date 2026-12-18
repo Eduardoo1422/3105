@@ -5,7 +5,10 @@ struct SwagBottomNavView: View {
 
     let tabs = [
         ("Home", "house.fill"),
-        ("Patches", "cube.box.fill")
+        ("Patches", "cube.box.fill"),
+        // Dynamic published catalog (Missão 14): rendered from the backend
+        // config, so new patches appear without rebuilding the app.
+        ("Catálogo", "square.grid.2x2.fill")
     ]
 
     var body: some View {
@@ -23,14 +26,14 @@ struct SwagBottomNavView: View {
                         Text(tab.0)
                             .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
                     }
-                    .foregroundColor(isSelected ? .orange : .gray)
+                    .foregroundColor(isSelected ? ZrokTheme.accent : .gray)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .background(
                         isSelected ?
                         Capsule()
-                            .fill(Color.orange.opacity(0.18))
-                            .overlay(Capsule().stroke(Color.orange.opacity(0.6), lineWidth: 1))
+                            .fill(ZrokTheme.accent.opacity(0.18))
+                            .overlay(Capsule().stroke(ZrokTheme.accent.opacity(0.6), lineWidth: 1))
                         : nil
                     )
                 }

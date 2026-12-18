@@ -10,11 +10,10 @@ struct ThreeOneOSFiveApp: App {
     @StateObject private var repositoryStore = PackageRepositoryStore()
     @StateObject private var featureManager = ZrokFeatureManager(repository: MockFeatureRepository())
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.english.rawValue
-    @State private var isAuthenticated: Bool = {
-        let hasIdentifier = UserDefaults.standard.string(forKey: "ZrokKeyIdentifier") != nil
-        let hasSecret = ZrokKeychainStore.loadSecret() != nil
-        return hasIdentifier && hasSecret
-    }()
+    @State private var isAuthenticated: Bool = false
+    @State private var isValidatingLicense: Bool = true
+    @State private var isLicensePaused: Bool = false
+    @State private var isDeviceLimitReached: Bool = false
     @State private var showAttribution = false
     @State private var updateOffer: AppUpdateChecker.Offer?
     @Environment(\.scenePhase) private var scenePhase
@@ -36,19 +35,134 @@ struct ThreeOneOSFiveApp: App {
         }
     }
 
+    private func validateStoredLicense() async {
+        guard let key = ZrokKeychainStore.loadSecret(), !key.isEmpty else {
+            await MainActor.run {
+                isAuthenticated = false
+                isLicensePaused = false
+                isDeviceLimitReached = false
+                isValidatingLicense = false
+            }
+            return
+        }
+
+        let result = await LicenseValidationService.validateLicense(key: key)
+        await MainActor.run {
+            isValidatingLicense = false
+            switch result {
+            case .active:
+                isAuthenticated = true
+                isLicensePaused = false
+                isDeviceLimitReached = false
+                appState.detectSupport()
+                checkForUpdate()
+            case .paused:
+                isAuthenticated = true
+                isLicensePaused = true
+                isDeviceLimitReached = false
+                appState.detectSupport()
+                checkForUpdate()
+            case .deviceLimit:
+                // Device limit is NOT a revocation: keep the session and the
+                // stored key, but surface the block explicitly.
+                isAuthenticated = true
+                isLicensePaused = false
+                isDeviceLimitReached = true
+                appState.detectSupport()
+                checkForUpdate()
+            case .revoked, .expired:
+                isAuthenticated = false
+                isLicensePaused = false
+                isDeviceLimitReached = false
+            case .networkError:
+                // Preserve local session on network error
+                isAuthenticated = true
+                isLicensePaused = false
+                isDeviceLimitReached = false
+                appState.detectSupport()
+                checkForUpdate()
+            }
+        }
+    }
+
+    private func handleScenePhaseChange(_ phase: ScenePhase) {
+        guard phase == .active else { return }
+        if ZrokKeychainStore.loadSecret() != nil && isAuthenticated {
+            Task { await validateStoredLicense() }
+        } else if ZrokKeychainStore.loadSecret() != nil && !isAuthenticated && !isValidatingLicense {
+            Task { await validateStoredLicense() }
+        } else if isAuthenticated {
+            appState.detectSupport()
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             ZStack {
-                if isAuthenticated {
-                    ZrokHomeView()
-                        .environmentObject(appState)
-                        .environmentObject(patchDraftCoordinator)
-                        .environmentObject(fileOperationCoordinator)
-                        .environmentObject(patchStore)
-                        .environmentObject(repositoryStore)
-                        .environmentObject(featureManager)
+                if isValidatingLicense {
+                    ZrokLaunchValidationView()
                         .environment(\.appLanguage, language)
                         .environment(\.locale, language.locale)
+                } else if isAuthenticated {
+                    VStack(spacing: 0) {
+                        if isLicensePaused {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "pause.circle.fill")
+                                        .foregroundColor(ZrokTheme.yellow)
+                                    Text("License Paused")
+                                        .font(.subheadline.bold())
+                                        .foregroundColor(.white)
+                                    Spacer()
+                                }
+                                Text("Your license has been temporarily paused. Access to protected features is currently suspended.")
+                                    .font(.caption)
+                                    .foregroundColor(Color(hex: "#94a3b8"))
+                            }
+                            .padding(14)
+                            .background(Color(hex: "#1f2937"))
+                            .cornerRadius(12)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(ZrokTheme.yellow.opacity(0.5), lineWidth: 1)
+                            )
+                            .padding(.horizontal)
+                            .padding(.top, 8)
+                        }
+                        if isDeviceLimitReached {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundColor(.red)
+                                    Text("Device Limit Reached")
+                                        .font(.subheadline.bold())
+                                        .foregroundColor(.white)
+                                    Spacer()
+                                }
+                                Text("This license has reached its maximum number of devices. Remove another device or contact support to add this one.")
+                                    .font(.caption)
+                                    .foregroundColor(Color(hex: "#94a3b8"))
+                            }
+                            .padding(14)
+                            .background(Color(hex: "#1f2937"))
+                            .cornerRadius(12)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(Color.red.opacity(0.5), lineWidth: 1)
+                            )
+                            .padding(.horizontal)
+                            .padding(.top, 8)
+                        }
+                        ZrokHomeView()
+                            .environmentObject(appState)
+                            .environmentObject(patchDraftCoordinator)
+                            .environmentObject(fileOperationCoordinator)
+                            .environmentObject(patchStore)
+                            .environmentObject(repositoryStore)
+                            .environmentObject(featureManager)
+                    }
+                    .environment(\.appLanguage, language)
+                    .environment(\.locale, language.locale)
                 } else {
                     ZrokKeyAuthView(isAuthenticated: $isAuthenticated)
                         .environment(\.appLanguage, language)
@@ -72,14 +186,15 @@ struct ThreeOneOSFiveApp: App {
                 )
             }
             .onAppear {
-                if isAuthenticated {
-                    appState.detectSupport()
-                    checkForUpdate()
+                Task { await validateStoredLicense() }
+                NotificationCenter.default.addObserver(forName: .zrokLicenseInvalidated, object: nil, queue: .main) { _ in
+                    isAuthenticated = false
+                    isLicensePaused = false
+                    isDeviceLimitReached = false
                 }
             }
             .onChange(of: scenePhase) { phase in
-                guard phase == .active, isAuthenticated else { return }
-                appState.detectSupport()
+                handleScenePhaseChange(phase)
             }
             .onOpenURL { url in
                 patchDraftCoordinator.presentImport(url)
@@ -87,6 +202,154 @@ struct ThreeOneOSFiveApp: App {
         }
     }
 }
+
+// MARK: - License Validation Service
+
+enum LicenseStatusResult {
+    case active
+    case paused
+    case revoked
+    case expired
+    case deviceLimit
+    case networkError
+}
+
+/// Centralized license validation to avoid circular dependencies
+enum LicenseValidationService {
+    static func validateLicense(key: String) async -> LicenseStatusResult {
+        guard let baseURL = ZrokEnvironment.baseURL,
+              let url = URL(string: "\(baseURL)/license/validate") else {
+            return .networkError
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 15.0
+
+        let deviceIdentifier = UIDevice.current.identifierForVendor?.uuidString ?? "ios-client-device"
+
+        let payload: [String: Any] = [
+            "key": key,
+            "deviceIdentifier": deviceIdentifier
+        ]
+
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return .networkError
+        }
+        request.httpBody = body
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+                return .networkError
+            }
+
+            if (200...299).contains(httpResponse.statusCode) {
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let status = json["status"] as? String {
+                    switch status {
+                    case "ACTIVE":
+                        return .active
+                    case "PAUSED":
+                        return .paused
+                    case "REVOKED":
+                        ZrokKeychainStore.deleteSecret()
+                        return .revoked
+                    case "EXPIRED":
+                        ZrokKeychainStore.deleteSecret()
+                        return .expired
+                    default:
+                        return .active
+                    }
+                }
+                return .active
+            } else {
+                // Error contract (backend/src/utils/licenseErrors.ts):
+                // the stable `code` field — never the human message — decides
+                // the outcome. Only explicit invalid/revoked/expired codes
+                // may drop the stored key; everything else preserves it.
+                let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                let code = json?["code"] as? String
+                switch code {
+                case "LICENSE_PAUSED":
+                    return .paused
+                case "LICENSE_REVOKED":
+                    ZrokKeychainStore.deleteSecret()
+                    return .revoked
+                case "LICENSE_EXPIRED":
+                    ZrokKeychainStore.deleteSecret()
+                    return .expired
+                case "DEVICE_LIMIT_REACHED":
+                    return .deviceLimit
+                case "LICENSE_INVALID":
+                    // The stored key no longer matches the server: require
+                    // a new activation with a clear message.
+                    ZrokKeychainStore.deleteSecret()
+                    return .revoked
+                default:
+                    // RATE_LIMITED, INTERNAL_ERROR, INVALID_REQUEST,
+                    // LICENSE_INACTIVE, legacy bodies without a code, and
+                    // any unknown code: temporary/unknown -> preserve session.
+                    return .networkError
+                }
+            }
+        } catch {
+            return .networkError
+        }
+    }
+}
+
+// MARK: - Launch Validation View
+
+struct ZrokLaunchValidationView: View {
+    @Environment(\.appLanguage) private var language
+    
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            
+            VStack(spacing: 24) {
+                Spacer()
+                
+                // App Logo
+                ZStack {
+                    RoundedRectangle(cornerRadius: 24)
+                        .fill(Color(hex: "#131c31"))
+                        .frame(width: 84, height: 84)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24)
+                                .stroke(Color(hex: "#3b82f6"), lineWidth: 1.5)
+                        )
+                    Image("foto-logo")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 76, height: 76)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                }
+                
+                VStack(spacing: 8) {
+                    Text("ZROK EXTERNAL")
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundColor(.white)
+                    Text("Validating license...")
+                        .font(.system(size: 14))
+                        .foregroundColor(.gray)
+                }
+                
+                ProgressView()
+                    .tint(Color(hex: "#3b82f6"))
+                    .scaleEffect(1.2)
+                    .padding(.top, 8)
+                
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+// MARK: - AppState (unchanged)
 
 class AppState: ObservableObject {
     @Published var exploitStatus: ExploitStatus = .notStarted

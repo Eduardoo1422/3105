@@ -106,6 +106,10 @@ class RemoteAppConfigSyncService: ObservableObject {
         loadCachedConfig()
         startPeriodicSync()
         setupLifecycleObservers()
+        // Consult the published catalog at startup (Missão 14): the first
+        // fetch no longer waits for a view to appear; re-entrancy is guarded
+        // by `isSyncing` and the periodic/foreground triggers still apply.
+        fetchPublishedConfig(manual: false)
     }
 
     deinit {
@@ -157,6 +161,16 @@ class RemoteAppConfigSyncService: ObservableObject {
                     return
                 }
 
+                // Element-level contract validation (Missão 14): a response
+                // whose tabs/elements are missing required fields is rejected
+                // as a whole, so a valid cached catalog is NEVER replaced by
+                // an incomplete or malformed one. The cause is registered.
+                if let cause = RemoteAppConfigSyncService.validateCatalogStructure(tabs) {
+                    self.lastError = "Invalid catalog received: \(cause)"
+                    self.reportSyncStatus(syncedVersion: self.publishedVersion, status: "error")
+                    return
+                }
+
                 // 1. Successfully validated. Apply to observable properties.
                 self.applyConfiguration(version: version, config: configDict, tabs: tabs, theme: theme)
 
@@ -171,9 +185,78 @@ class RemoteAppConfigSyncService: ObservableObject {
         }.resume()
     }
 
+    /// Missão 17.2: ordena tabs e elementos por `order` (fallback 0;
+    /// empate por id para determinismo). O contrato do backend publica a
+    /// ordem declarada; o cliente a garante também a partir do payload.
+    static func sortedTabsByOrder(_ tabs: [[String: Any]]) -> [[String: Any]] {
+        let sorted = tabs.sorted { a, b in
+            let ao = (a["order"] as? Int) ?? 0
+            let bo = (b["order"] as? Int) ?? 0
+            if ao != bo { return ao < bo }
+            let ai = (a["id"] as? String) ?? ""
+            let bi = (b["id"] as? String) ?? ""
+            return ai < bi
+        }
+        return sorted.map { tab in
+            var t = tab
+            if let elements = t["elements"] as? [[String: Any]] {
+                t["elements"] = elements.sorted { a, b in
+                    let ao = (a["order"] as? Int) ?? 0
+                    let bo = (b["order"] as? Int) ?? 0
+                    if ao != bo { return ao < bo }
+                    let ai = (a["id"] as? String) ?? ""
+                    let bi = (b["id"] as? String) ?? ""
+                    return ai < bi
+                }
+            }
+            return t
+        }
+    }
+
+    /// Structural contract check for a published catalog (Missão 14).
+    /// Returns a human-readable cause when a tab/element is missing a
+    /// required field (id, name, type, enabled, order); nil when valid.
+    /// Used to reject incomplete responses BEFORE they can overwrite the
+    /// last valid cached catalog.
+    static func validateCatalogStructure(_ tabs: [[String: Any]]) -> String? {
+        for (tIdx, tab) in tabs.enumerated() {
+            if (tab["id"] as? String) == nil {
+                return "tabs[\(tIdx)] missing 'id'"
+            }
+            if (tab["name"] as? String) == nil {
+                return "tabs[\(tIdx)] missing 'name'"
+            }
+            guard let elements = tab["elements"] as? [[String: Any]] else {
+                return "tabs[\(tIdx)] missing 'elements'"
+            }
+            for (eIdx, elem) in elements.enumerated() {
+                if (elem["id"] as? String) == nil {
+                    return "tabs[\(tIdx)].elements[\(eIdx)] missing 'id'"
+                }
+                if (elem["name"] as? String) == nil {
+                    return "tabs[\(tIdx)].elements[\(eIdx)] missing 'name'"
+                }
+                if (elem["type"] as? String) == nil {
+                    return "tabs[\(tIdx)].elements[\(eIdx)] missing 'type'"
+                }
+                if (elem["enabled"] as? Bool) == nil {
+                    return "tabs[\(tIdx)].elements[\(eIdx)] missing 'enabled'"
+                }
+                if (elem["order"] as? Int) == nil {
+                    return "tabs[\(tIdx)].elements[\(eIdx)] missing 'order'"
+                }
+            }
+        }
+        return nil
+    }
+
     private func applyConfiguration(version: Int, config: [String: Any], tabs: [[String: Any]], theme: [String: Any]) {
         self.publishedVersion = version
-        self.remoteTabs = tabs
+        // Missão 17.2 (ordem publicada): o backend já devolve tabs/elementos
+        // ordenados por `order`, mas esta normalização garante o contrato
+        // mesmo que um cache legado (salvo antes da correção) tenha a ordem
+        // da matriz, e também ordena os elementos de cada aba.
+        self.remoteTabs = Self.sortedTabsByOrder(tabs)
 
         if let hero = config["hero"] as? [String: Any] {
             if let title = hero["title"] as? String {
@@ -204,6 +287,17 @@ class RemoteAppConfigSyncService: ObservableObject {
            let configDict = json["config"] as? [String: Any],
            let tabs = configDict["tabs"] as? [[String: Any]],
            let theme = configDict["theme"] as? [String: Any] {
+            // Missão 17.1: the same structural contract enforced on the wire
+            // is enforced on the cache. A truncated/partially-written or
+            // restored cache must not be applied as if it were a valid
+            // catalog — it is discarded instead (defaults stay in place and
+            // the next successful fetch re-populates it).
+            if let cause = RemoteAppConfigSyncService.validateCatalogStructure(tabs) {
+                self.lastError = "Cached catalog discarded: \(cause)"
+                UserDefaults.standard.removeObject(forKey: userDefaultsConfigKey)
+                UserDefaults.standard.removeObject(forKey: versionDefaultsKey)
+                return
+            }
             applyConfiguration(version: version, config: configDict, tabs: tabs, theme: theme)
         }
     }

@@ -11,13 +11,18 @@ struct ZrokHomeView: View {
         ZStack(alignment: .bottom) {
             Color.black.ignoresSafeArea()
 
-            // Main Tab Content (Only 2 tabs: Home and Patches)
+            // Main Tab Content (3 tabs: Home, Patches e Catálogo publicado)
             Group {
                 switch selectedTab {
                 case 0:
                     ZrokHomeDashboardView()
                 case 1:
                     SwagFunctionsView()
+                case 2:
+                    // Published catalog consumed dynamically from the backend
+                    // (Missão 14): any patch published from the web panel is
+                    // rendered here from `/config/published` — no IPA rebuild.
+                    ZrokPublishedTabsView(syncService: featureManager.syncService)
                 default:
                     ZrokHomeDashboardView()
                 }
@@ -77,19 +82,19 @@ struct ZrokHomeDashboardView: View {
                 // Official Identity Badge
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.orange)
+                        .foregroundColor(ZrokTheme.accent)
                         .font(.system(size: 14))
                     Text("Identidade Oficial 3105")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.orange)
+                        .foregroundColor(ZrokTheme.accent)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .background(Color.orange.opacity(0.12))
+                .background(ZrokTheme.accent.opacity(0.12))
                 .cornerRadius(20)
                 .overlay(
                     RoundedRectangle(cornerRadius: 20)
-                        .stroke(Color.orange.opacity(0.4), lineWidth: 1)
+                        .stroke(ZrokTheme.accent.opacity(0.4), lineWidth: 1)
                 )
 
                 // Supported iOS Versions Section
@@ -164,7 +169,7 @@ struct ZrokHomeDashboardView: View {
                 Spacer()
                 Text("Beta")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.orange)
+                    .foregroundColor(ZrokTheme.accent)
             }
 
             Divider().background(Color.white.opacity(0.1))
@@ -181,7 +186,7 @@ struct ZrokHomeDashboardView: View {
         .cornerRadius(14)
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .stroke(Color.orange.opacity(0.5), lineWidth: 1)
+                .stroke(ZrokTheme.accent.opacity(0.5), lineWidth: 1)
         )
     }
 
@@ -189,11 +194,11 @@ struct ZrokHomeDashboardView: View {
         HStack {
             Text(name)
                 .font(.system(size: 13))
-                .foregroundColor(highlight ? .orange : .gray)
+                .foregroundColor(highlight ? ZrokTheme.accent : .gray)
             Spacer()
             Text(build)
                 .font(.system(size: 13, design: .monospaced))
-                .foregroundColor(highlight ? .orange : .gray)
+                .foregroundColor(highlight ? ZrokTheme.accent : .gray)
         }
     }
 }
