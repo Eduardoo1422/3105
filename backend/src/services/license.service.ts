@@ -126,6 +126,19 @@ export class LicenseService {
   }
 
   static async validateLicense(key: string, deviceIdentifier: string, ip?: string) {
+    // Missão 19.3 — guarda centralizado (defesa em profundidade): o contrato
+    // exige campos `string` não vazios ANTES de qualquer consulta Prisma.
+    // O backend legado em produção chamava
+    //   findUnique({ where: { keyIdentifier: undefined } })
+    // (contrato antigo keyIdentifier/rawSecret) e devolvia o stack trace do
+    // Prisma ao cliente. Aqui isso é impossível: entradas inválidas viram
+    // LicenseError tipado (INVALID_REQUEST → 400) antes do primeiro `findUnique`.
+    if (typeof key !== 'string' || !key.trim() || typeof deviceIdentifier !== 'string' || !deviceIdentifier.trim()) {
+      throw new LicenseError('INVALID_REQUEST', 'key and deviceIdentifier are required');
+    }
+    key = key.trim();
+    deviceIdentifier = deviceIdentifier.trim();
+
     // Missão 17 — persistência do estado EXPIRED: o `throw` dentro da
     // transação faria rollback do próprio update (o status nunca ficava
     // gravado no banco). O id expirado é registrado aqui e gravado fora da tx.

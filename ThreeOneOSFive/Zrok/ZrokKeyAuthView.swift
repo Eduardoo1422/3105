@@ -218,7 +218,6 @@ struct ZrokKeyAuthView: View {
                     // pattern-matching free-form server text.
                     let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
                     let code = json?["code"] as? String
-                    let message = json?["error"] as? String
                     let serverErrorMsg: String
                     switch code {
                     case "LICENSE_INVALID":
@@ -240,7 +239,12 @@ struct ZrokKeyAuthView: View {
                     case "INTERNAL_ERROR":
                         serverErrorMsg = "Server error. Please try again later."
                     default:
-                        serverErrorMsg = message ?? "Invalid key, expired, or device limit reached (HTTP \(httpResponse.statusCode))"
+                        // Missão 19.3 — todo `code` conhecido já foi tratado
+                        // acima; o default só alcança corpos SEM `code` (ex.:
+                        // stack trace do Prisma do backend legado) ou códigos
+                        // desconhecidos. Nessos casos NUNCA se ecoa texto cru
+                        // do servidor na interface — só mensagem genérica.
+                        serverErrorMsg = "Invalid key, expired, or device limit reached (HTTP \(httpResponse.statusCode))"
                     }
                     await MainActor.run {
                         isLoading = false

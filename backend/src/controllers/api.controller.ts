@@ -49,10 +49,40 @@ export const LicenseController = {
       const result = await LicenseService.registerUsername(licenseId, username, deviceIdentifier, usernameToken);
       res.json(result);
     } catch (e: any) {
-      res.status(400).json({ error: e.message });
+      // Missão 19.3 — só mensagens de negócio estáveis do serviço chegam ao
+      // cliente; falhas inesperadas (Prisma, I/O, config) viram 500 tipado
+      // sem vazar consultas, caminhos internos ou stack traces.
+      if (e instanceof LicenseError) {
+        return res.status(LicenseError.httpStatus(e.code)).json(e.toJSON());
+      }
+      if (e instanceof Error && KNOWN_REGISTER_ERRORS.has(e.message)) {
+        return res.status(400).json({ error: e.message });
+      }
+      console.error('[register-username] unexpected error:', e);
+      res.status(500).json({ error: 'Internal error', code: 'INTERNAL_ERROR' });
     }
   }
 };
+
+/**
+ * Missão 19.3 — whitelist de mensagens de negócio emitidas por
+ * LicenseService.registerUsername(). Qualquer outro erro é inesperado e NÃO
+ * pode ser repassado cru ao cliente (um erro Prisma, por exemplo, contém o
+ * modelo/campos do banco em `message`).
+ */
+const KNOWN_REGISTER_ERRORS = new Set<string>([
+  'Invalid username length',
+  'Missing username registration token',
+  'Invalid or expired username registration token',
+  'Username registration token already used',
+  'Username registration token expired',
+  'Token does not match license or device',
+  'License not found',
+  'License is not active',
+  'Username already registered',
+  'Device not authorized for this license',
+  'Username already taken',
+]);
 
 export const FeatureController = {
   bootstrap: async (req: Request, res: Response) => {
@@ -153,7 +183,12 @@ export const ResourceClientController = {
       if (e instanceof LicenseError) {
         return res.status(LicenseError.httpStatus(e.code)).json(e.toJSON());
       }
-      res.status(401).json({ error: e.message || 'Unauthorized download' });
+      // Missão 19.3 — qualquer outra falha é inesperada (Prisma, storage, I/O)
+      // e NUNCA deve vazar mensagem interna nem ser reportada como 401:
+      // 500 tipado sem stack trace; o iOS trata 5xx como temporário
+      // (preserva a sessão) conforme o contrato em licenseErrors.ts.
+      console.error('[download] unexpected error:', e);
+      res.status(500).json({ error: 'Internal error', code: 'INTERNAL_ERROR' });
     }
   }
 };

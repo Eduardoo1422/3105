@@ -150,9 +150,21 @@ struct ZrokRegisterUsernameView: View {
                     }
                 } else {
                     var serverErrorMsg = "Erro ao cadastrar usuário."
-                    if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                       let errStr = json["error"] as? String {
-                        serverErrorMsg = errStr
+                    if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        let code = json["code"] as? String
+                        let errStr = json["error"] as? String
+                        // Missão 19.3 — só textos de negócio são exibidos.
+                        // `INTERNAL_ERROR`, corpos legados com stack trace do
+                        // Prisma ou respostas sem `code` geram mensagem genérica
+                        // (nada de detalhes internos do backend na interface).
+                        if code == nil || code == "INVALID_REQUEST" {
+                            if let errStr = errStr,
+                               !errStr.contains("\n"),
+                               !errStr.localizedCaseInsensitiveContains("prisma"),
+                               !errStr.localizedCaseInsensitiveContains("invocation") {
+                                serverErrorMsg = errStr
+                            }
+                        }
                     }
                     await MainActor.run {
                         isLoading = false
